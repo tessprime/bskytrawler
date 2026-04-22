@@ -1,54 +1,67 @@
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
+use std::hash::Hash;
 
-pub type Frontier = VecDeque<String>;
+pub type Frontier<T> = VecDeque<T>;
 
-pub fn bfs(frontier: &mut Frontier, neighbors: Vec<String>) {
+pub fn bfs<T>(frontier: &mut Frontier<T>, neighbors: Vec<T>) {
     frontier.extend(neighbors);
 }
 
-pub fn dfs(frontier: &mut Frontier, neighbors: Vec<String>) {
+pub fn dfs<T>(frontier: &mut Frontier<T>, neighbors: Vec<T>) {
     for neighbor in neighbors.into_iter().rev() {
         frontier.push_front(neighbor);
     }
 }
 
-pub struct Explorer {
-    visited: HashSet<String>,
-    frontier: Frontier,
-    strategy: fn(&mut Frontier, Vec<String>),
+pub struct Explorer<T> {
+    known_nodes: HashSet<T>,
+    explored: HashSet<T>,
+    frontier: Frontier<T>,
+    strategy: fn(&mut Frontier<T>, Vec<T>),
 }
 
-impl Explorer {
-    pub fn new(strategy: fn(&mut Frontier, Vec<String>)) -> Self {
+impl<T: Eq + Hash + Clone> Explorer<T> {
+    pub fn new(strategy: fn(&mut Frontier<T>, Vec<T>)) -> Self {
         Self {
-            visited: HashSet::new(),
+            known_nodes: HashSet::new(),
+            explored: HashSet::new(),
             frontier: VecDeque::new(),
             strategy,
         }
     }
 
+    pub fn known_nodes(&self) -> &HashSet<T> {
+        &self.known_nodes
+    }
+
+    pub fn explored(&self) -> &HashSet<T> {
+        &self.explored
+    }
+
+    pub fn frontier_len(&self) -> usize {
+        self.frontier.len()
+    }
+
     pub async fn explore<E, Fut, Err>(
         &mut self,
-        start: String,
+        start: T,
         mut expand: E,
     ) -> Result<(), Err>
     where
-        E: FnMut(String) -> Fut,
-        Fut: Future<Output = Result<Vec<String>, Err>>,
+        E: FnMut(T) -> Fut,
+        Fut: Future<Output = Result<Vec<T>, Err>>,
     {
+        self.known_nodes.insert(start.clone());
         self.frontier.push_back(start);
 
         while let Some(node) = self.frontier.pop_front() {
-            if !self.visited.insert(node.clone()) {
-                continue;
-            }
-
-            let neighbors = expand(node).await?;
-            let unvisited = neighbors.into_iter()
-                .filter(|n| !self.visited.contains(n))
+            let neighbors = expand(node.clone()).await?;
+            self.explored.insert(node);
+            let unknown_nodes: Vec<T> = neighbors.into_iter()
+                .filter(|n| self.known_nodes.insert(n.clone()))
                 .collect();
-            (self.strategy)(&mut self.frontier, unvisited);
+            (self.strategy)(&mut self.frontier, unknown_nodes);
         }
 
         Ok(())
@@ -82,27 +95,27 @@ mod tests {
     #[tokio::test]
     async fn test_bfs_order() {
         let graph = make_graph();
-        let mut visited = Vec::new();
+        let mut order = Vec::new();
         let mut explorer = Explorer::new(bfs);
         explorer.explore("A".to_string(), |node| {
-            visited.push(node.clone());
+            order.push(node.clone());
             expand(&graph, node)
         }).await.unwrap();
 
-        assert_eq!(visited, vec!["A", "B", "C", "D", "E", "F"]);
+        assert_eq!(order, vec!["A", "B", "C", "D", "E", "F"]);
     }
 
     #[tokio::test]
     async fn test_dfs_order() {
         let graph = make_graph();
-        let mut visited = Vec::new();
+        let mut order = Vec::new();
         let mut explorer = Explorer::new(dfs);
         explorer.explore("A".to_string(), |node| {
-            visited.push(node.clone());
+            order.push(node.clone());
             expand(&graph, node)
         }).await.unwrap();
 
-        assert_eq!(visited, vec!["A", "B", "D", "E", "C", "F"]);
+        assert_eq!(order, vec!["A", "B", "D", "E", "C", "F"]);
     }
 
     #[tokio::test]
@@ -121,5 +134,16 @@ mod tests {
         }).await.unwrap();
 
         assert!(visit_count.values().all(|&c| c == 1));
+    }
+
+    #[tokio::test]
+    async fn test_explored_vs_known() {
+        let graph = make_graph();
+        let mut explorer = Explorer::new(bfs);
+        explorer.explore("A".to_string(), |node| expand(&graph, node)).await.unwrap();
+
+        // All nodes should be known and explored
+        assert_eq!(explorer.known_nodes().len(), 6);
+        assert_eq!(explorer.explored().len(), 6);
     }
 }

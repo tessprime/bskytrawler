@@ -1,4 +1,5 @@
 mod client;
+mod graph;
 
 use clap::Parser;
 use client::RateLimitedClient;

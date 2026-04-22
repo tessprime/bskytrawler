@@ -11,10 +11,12 @@ use std::sync::Arc;
 #[derive(Parser)]
 struct Args {
     handle: String,
+    #[arg(long, default_value = "state.json")]
+    state: String,
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
@@ -24,8 +26,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(RateLimitedClient::new());
     let explorer = user_explorer::UserExplorer::new(client);
 
-    let dids = explorer.explore(&args.handle).await?;
-    println!("found {} dids", dids.len());
+    let nodes = explorer.explore(&args.handle, &args.state).await?;
+    println!("found {} nodes", nodes.len());
 
     Ok(())
 }

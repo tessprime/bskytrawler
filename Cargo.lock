@@ -92,6 +92,7 @@ dependencies = [
  "clap",
  "httpdate",
  "reqwest",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::hash::Hash;
@@ -12,6 +13,14 @@ pub fn dfs<T>(frontier: &mut Frontier<T>, neighbors: Vec<T>) {
     for neighbor in neighbors.into_iter().rev() {
         frontier.push_front(neighbor);
     }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(bound(serialize = "T: Serialize + Eq + Hash", deserialize = "T: Deserialize<'de> + Eq + Hash"))]
+pub struct ExplorerState<T> {
+    pub known_nodes: HashSet<T>,
+    pub explored: HashSet<T>,
+    pub frontier: Vec<T>,
 }
 
 pub struct Explorer<T> {
@@ -31,6 +40,28 @@ impl<T: Eq + Hash + Clone> Explorer<T> {
         }
     }
 
+    pub fn from_state(state: ExplorerState<T>, strategy: fn(&mut Frontier<T>, Vec<T>)) -> Self {
+        Self {
+            known_nodes: state.known_nodes,
+            explored: state.explored,
+            frontier: state.frontier.into_iter().collect(),
+            strategy,
+        }
+    }
+
+    pub fn init(&mut self, start: T) {
+        self.known_nodes.insert(start.clone());
+        self.frontier.push_back(start);
+    }
+
+    pub fn state(&self) -> ExplorerState<T> {
+        ExplorerState {
+            known_nodes: self.known_nodes.clone(),
+            explored: self.explored.clone(),
+            frontier: self.frontier.iter().cloned().collect(),
+        }
+    }
+
     pub fn known_nodes(&self) -> &HashSet<T> {
         &self.known_nodes
     }
@@ -43,18 +74,20 @@ impl<T: Eq + Hash + Clone> Explorer<T> {
         self.frontier.len()
     }
 
-    pub async fn explore<E, Fut, Err>(
-        &mut self,
-        start: T,
-        mut expand: E,
-    ) -> Result<(), Err>
+    pub async fn explore<E, Fut, Err>(&mut self, start: T, expand: E) -> Result<(), Err>
     where
         E: FnMut(T) -> Fut,
         Fut: Future<Output = Result<Vec<T>, Err>>,
     {
-        self.known_nodes.insert(start.clone());
-        self.frontier.push_back(start);
+        self.init(start);
+        self.resume(expand).await
+    }
 
+    pub async fn resume<E, Fut, Err>(&mut self, mut expand: E) -> Result<(), Err>
+    where
+        E: FnMut(T) -> Fut,
+        Fut: Future<Output = Result<Vec<T>, Err>>,
+    {
         while let Some(node) = self.frontier.pop_front() {
             let neighbors = expand(node.clone()).await?;
             self.explored.insert(node);
@@ -142,7 +175,6 @@ mod tests {
         let mut explorer = Explorer::new(bfs);
         explorer.explore("A".to_string(), |node| expand(&graph, node)).await.unwrap();
 
-        // All nodes should be known and explored
         assert_eq!(explorer.known_nodes().len(), 6);
         assert_eq!(explorer.explored().len(), 6);
     }
